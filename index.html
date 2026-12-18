@@ -45,6 +45,20 @@
 </head>
 <body>
 
+<script>
+  window.dismissLoading = function () {
+    var loading = document.getElementById('loading');
+    if (loading) loading.style.display = 'none';
+  };
+  window.showConnectWarning = function (msg) {
+    var banner = document.getElementById('statusBanner');
+    if (banner) {
+      banner.style.display = 'block';
+      banner.textContent = msg;
+    }
+    window.dismissLoading();
+  };
+</script>
 <div id="loading" class="loading-overlay">
     <div id="loadingText">⏳ TOP'S340 실시간 서버 연결 중...</div>
     <button class="btn-sm" style="background:#1a73e8;" onclick="window.dismissLoading()">로딩창 닫고 계속하기</button>
@@ -105,4 +119,154 @@
         </div>
     </div>
 
-    <div id="order
+    <div id="order" class="content-section">
+        <div class="card">
+            <h3>📅 경기 진행표 (연속 3게임 금지 적용)</h3>
+            <div id="scheduleStatus" style="font-size:0.85em; color:#606770;"></div>
+        </div>
+        <div id="orderList"></div>
+    </div>
+
+    <div id="matches" class="content-section">
+        <div id="matchList"></div>
+        <div class="floating-save">
+            <button class="btn-main btn-green" onclick="window.saveScoresToFirebase()">경기 결과 실시간 저장</button>
+        </div>
+    </div>
+
+    <div id="rank" class="content-section">
+        <div class="card">
+            <h3>🏆 개인별 실시간 순위</h3>
+            <table>
+                <thead>
+                    <tr>
+                        <th>순위</th>
+                        <th>이름</th>
+                        <th>경기</th>
+                        <th>승/패</th>
+                        <th>승점</th>
+                        <th>득실</th>
+                    </tr>
+                </thead>
+                <tbody id="rankBody"></tbody>
+            </table>
+            <p style="font-size:0.78em; color:#606770; margin-top:10px;">
+                * 승리 3점 / 패배 0점 · 동률 시: 승수 → 승점 → 득실차 → 다득점 순
+            </p>
+        </div>
+    </div>
+</div>
+
+<script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-app.js";
+    import { getDatabase, ref, set, onValue } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-database.js";
+
+    const firebaseConfig = {
+        apiKey: "AIzaSyAIM7p3jJbc3twOy2FlMoWoIBAz0BabTDc",
+        authDomain: "tennismatch-16bc4.firebaseapp.com",
+        databaseURL: "https://tennismatch-16bc4-default-rtdb.firebaseio.com",
+        projectId: "tennismatch-16bc4",
+        storageBucket: "tennismatch-16bc4.firebasestorage.app",
+        messagingSenderId: "851643304657",
+        appId: "1:851643304657:web:c73282c9c117dba80353f0",
+        measurementId: "G-5DGNKXD8JC"
+    };
+
+    window.players = ["선수1", "선수2", "선수3", "선수4", "선수5", "선수6", "선수7", "선수8"];
+    window.avoidPairs = [];
+    window.matches = [];
+    window.isAdmin = false;
+
+    window.openTab = function(tabId) {
+        document.querySelectorAll('.content-section').forEach(s => s.classList.remove('active'));
+        document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+        document.getElementById(tabId).classList.add('active');
+        document.getElementById('btn-' + tabId).classList.add('active');
+        window.scrollTo(0, 0);
+    };
+
+    window.unlockAdmin = function() {
+        const pw = document.getElementById('adminPw').value.trim();
+        if (pw === "340") {
+            window.isAdmin = true;
+            document.getElementById('authArea').style.display = 'none';
+            document.getElementById('adminUnlockedMsg').style.display = 'block';
+            document.getElementById('adminPanel').style.display = 'block';
+            renderAdminControls();
+        } else {
+            alert("비밀번호가 올바르지 않습니다.");
+        }
+    };
+
+    function renderAdminControls() {
+        document.getElementById('playerCount').value = window.players.length;
+        const container = document.getElementById('playerInputs');
+        container.innerHTML = window.players.map((name, i) => `
+            <input type="text" value="${name}" oninput="window.players[${i}] = this.value || '선수${i+1}'">
+        `).join('');
+
+        const opts = window.players.map((name, i) => `<option value="${i}">${name}</option>`).join('');
+        document.getElementById('avoidP1').innerHTML = opts;
+        document.getElementById('avoidP2').innerHTML = opts;
+
+        const avoidList = document.getElementById('avoidList');
+        avoidList.innerHTML = window.avoidPairs.length === 0
+            ? '<p style="font-size:0.8em; color:#888; margin:6px 0 0;">설정된 금지 조합이 없습니다.</p>'
+            : window.avoidPairs.map((pair, idx) => `
+                <div class="avoid-item">
+                    <span>${window.players[pair[0]] || '?'} &amp; ${window.players[pair[1]] || '?'} (같은 팀 금지)</span>
+                    <button class="btn-sm" style="background:#e53935;" onclick="window.removeAvoidPair(${idx})">삭제</button>
+                </div>
+            `).join('');
+    }
+
+    window.changePlayerCount = function() {
+        const n = parseInt(document.getElementById('playerCount').value);
+        if (isNaN(n) || n < 4 || n > 16) {
+            alert("참여 인원은 4명 이상 16명 이하로 입력해 주세요.");
+            return;
+        }
+        const next = [];
+        for (let i = 0; i < n; i++) next.push(window.players[i] || `선수${i + 1}`);
+        window.players = next;
+        window.avoidPairs = window.avoidPairs.filter(p => p[0] < n && p[1] < n);
+        renderAdminControls();
+    };
+
+    window.addAvoidPair = function() {
+        const p1 = parseInt(document.getElementById('avoidP1').value);
+        const p2 = parseInt(document.getElementById('avoidP2').value);
+        if (p1 === p2) { alert("서로 다른 두 사람을 선택해 주세요."); return; }
+        const pair = p1 < p2 ? [p1, p2] : [p2, p1];
+        if (!window.avoidPairs.some(x => x[0] === pair[0] && x[1] === pair[1])) {
+            window.avoidPairs.push(pair);
+            renderAdminControls();
+        }
+    };
+
+    window.removeAvoidPair = function(idx) {
+        window.avoidPairs.splice(idx, 1);
+        renderAdminControls();
+    };
+
+    function isAvoidPair(a, b) {
+        return window.avoidPairs.some(p => (p[0] === a && p[1] === b) || (p[0] === b && p[1] === a));
+    }
+
+    function hasThreeConsecutive(schedule) {
+        const counts = {};
+        for (let i = 0; i < schedule.length; i++) {
+            const set = new Set([...schedule[i].t1, ...schedule[i].t2]);
+            for (let p = 0; p < window.players.length; p++) {
+                if (set.has(p)) {
+                    counts[p] = (counts[p] || 0) + 1;
+                    if (counts[p] >= 3) return true;
+                } else {
+                    counts[p] = 0;
+                }
+            }
+        }
+        return false;
+    }
+
+    let
